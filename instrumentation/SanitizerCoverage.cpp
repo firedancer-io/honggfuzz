@@ -13,7 +13,11 @@
 #include "llvm/Transforms/Instrumentation/SanitizerCoverage.h"
 /// firedancer-io/honggfuzz START
 #include "llvm/Passes/PassBuilder.h"
+#if __has_include("llvm/Plugins/PassPlugin.h")
+#include "llvm/Plugins/PassPlugin.h"
+#else
 #include "llvm/Passes/PassPlugin.h"
+#endif
 
 #include <dlfcn.h>
 #include <unistd.h>

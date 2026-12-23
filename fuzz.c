@@ -697,6 +697,8 @@ bool fuzz_coverageDataFinalizeHeader(int fd, uint64_t guardCount, uint64_t fileC
         && TEMP_FAILURE_RETRY(pwrite(fd, &fileCount, 8, 16)) == 8;
 }
 
+static bool fuzz_replayRecordRequiredFile(honggfuzz_t* hfuzz, const char* base);
+
 void fuzz_coverageDataAppendEntry(
         honggfuzz_t* hfuzz, const uint8_t* localMap, uint64_t guardNb, const char* base) {
     if (hfuzz->coverageData.fd < 0) return;
@@ -726,7 +728,8 @@ void fuzz_coverageDataAppendEntry(
         }
     }
 
-    if (localCnt == 0) {
+    if (localCnt == 0 &&
+        (!hfuzz->cfg.replay || guardNb == 0 || !fuzz_replayRecordRequiredFile(hfuzz, base))) {
         free(localIds);
         return;
     }
@@ -766,11 +769,11 @@ void fuzz_coverageDataAppendEntry(
     free(buf);
 }
 
-static void fuzz_replayRecordRequiredFile(honggfuzz_t* hfuzz, const char* base) {
+static bool fuzz_replayRecordRequiredFile(honggfuzz_t* hfuzz, const char* base) {
     char* dup = strdup(base);
     if (!dup) {
         LOG_E("strdup('%s') failed", base);
-        return;
+        return false;
     }
 
     MX_SCOPED_LOCK(&hfuzz->coverageRequired.requiredFilesMutex);
@@ -782,13 +785,14 @@ static void fuzz_replayRecordRequiredFile(honggfuzz_t* hfuzz, const char* base) 
         if (!p) {
             LOG_E("realloc(requiredFiles, %zu) failed", newCap);
             free(dup);
-            return;
+            return false;
         }
         hfuzz->coverageRequired.requiredFiles    = p;
         hfuzz->coverageRequired.requiredFilesCap = newCap;
     }
     hfuzz->coverageRequired.requiredFiles[idx] = dup;
     ATOMIC_POST_INC(hfuzz->coverageRequired.requiredFileCnt);
+    return true;
 }
 
 static void fuzz_replayCoverageCheck(run_t* run) {
@@ -830,8 +834,8 @@ static void fuzz_replayCoverageCheck(run_t* run) {
     const char* base = strrchr(fname, '/');
     base = base ? base + 1 : fname;
 
-    if (hasNew) {
-        fuzz_replayRecordRequiredFile(hfuzz, base);
+    if (hasNew && !fuzz_replayRecordRequiredFile(hfuzz, base)) {
+        return;
     }
 
     fuzz_coverageDataAppendEntry(hfuzz, localMap, guardNb, base);

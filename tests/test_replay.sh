@@ -39,7 +39,7 @@ ERRORS=0
 
 echo "1. Building test target with instrumentation..."
 ./hfuzz_cc/hfuzz-cc -fsanitize-coverage=trace-pc-guard,inline-8bit-counters,trace-cmp \
-    -o tests/test_target tests/test_target.c
+    -DTEST_REPLAY_ZERO_HITS -o tests/test_target tests/test_target.c
 echo -e "${GREEN}   [OK] Test target built${NC}"
 echo ""
 
@@ -54,6 +54,7 @@ printf '\x60YYYY'      > "$CORPUS_DIR/seed_path_b"        # data[0]=0x60 (96) ->
 printf '\xb0XXXX'      > "$CORPUS_DIR/seed_path_c"        # data[0]=0xb0 (176) -> path_c
 echo -n "FUZZTEST9999" > "$CORPUS_DIR/seed_path_c_deep"   # hits path_c memcmp chain
 printf '\xffABC01234567890' > "$CORPUS_DIR/seed_nested"   # len>10, hits nested conditions
+printf '\x00' > "$CORPUS_DIR/seed_no_hits"
 CORPUS_COUNT=$(ls "$CORPUS_DIR" | wc -l)
 echo "   Created $CORPUS_COUNT corpus files"
 echo ""
@@ -102,12 +103,37 @@ if [ -z "$ITERATIONS" ] || [ "$ITERATIONS" -lt "$CORPUS_COUNT" ] 2>/dev/null; th
 else
     echo -e "${GREEN}   [OK] All corpus files were processed ($ITERATIONS iterations >= $CORPUS_COUNT files)${NC}"
 fi
-if [ -z "$COV_ENTRIES" ] || [ "$COV_ENTRIES" -lt 1 ] 2>/dev/null; then
-    echo -e "${RED}   [FAIL] No coverage data entries written${NC}"
+if [ "$COV_ENTRIES" != "$CORPUS_COUNT" ]; then
+    echo -e "${RED}   [FAIL] Expected $CORPUS_COUNT coverage entries, got ${COV_ENTRIES:-unknown}${NC}"
     ERRORS=$((ERRORS + 1))
 else
     echo -e "${GREEN}   [OK] $COV_ENTRIES coverage data entries written${NC}"
 fi
+
+python3 - "$COV_DIR" "$CORPUS_DIR" <<'PY'
+import json
+from pathlib import Path
+import struct
+import sys
+
+output, corpus = map(Path, sys.argv[1:])
+entries = {}
+with (output / "coverage_data.bin").open("rb") as stream:
+    magic, version, guards, count = struct.unpack("<4sIQQ", stream.read(24))
+    assert magic == b"COVD" and version == 1 and guards > 0
+    for _ in range(count):
+        length, = struct.unpack("<H", stream.read(2))
+        name = stream.read(length).decode()
+        hits, = struct.unpack("<I", stream.read(4))
+        assert name not in entries and hits <= guards
+        assert len(stream.read(4 * hits)) == 4 * hits
+        entries[name] = hits
+    assert not stream.read(1)
+assert set(entries) == {path.name for path in corpus.iterdir()}, entries
+assert entries["seed_no_hits"] == 0 and any(entries.values()), entries
+required = json.loads((output / "coverage_required.json").read_text())["coverage_required_files"]
+assert required.count("seed_no_hits") == 1, required
+PY
 
 # 4c. coverage_required.json
 if [ -f "$COV_DIR/coverage_required.json" ]; then

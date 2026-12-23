@@ -38,7 +38,11 @@ int path_c(const uint8_t* data, size_t len) {
     return 0;
 }
 
+#ifdef TEST_REPLAY_ZERO_HITS
+__attribute__((noinline)) static int exercisePaths(const uint8_t* data, size_t len) {
+#else
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t len) {
+#endif
     if (len == 0) return 0;
     
     int result = 0;
@@ -61,4 +65,12 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t len) {
     
     return 0;
 }
+
+#ifdef TEST_REPLAY_ZERO_HITS
+__attribute__((no_sanitize("coverage")))
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t len) {
+    if (len == 1 && data[0] == 0) return 0;
+    return exercisePaths(data, len);
+}
+#endif
 
